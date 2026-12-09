@@ -1,15 +1,104 @@
 # JPOP-Lyric
 
-```
-lyricbot 명령줄 실행 파일.
+J-POP 가사를 [lyricbot.tistory.com](https://lyricbot.tistory.com)에서 가져와, 유튜브 영상의 보컬에 맞춘 SRT 자막(일본어 원문 / 한글 발음 / 한국어 번역)을 만든다.
 
-사용 예:
-    uv run cli.py "LOSER"                    # 일본어 원문만 (기본)
-    uv run cli.py "MASCARA" --part ko        # 번역만
-    uv run cli.py "MASCARA" --part all       # 원문/발음/번역 전부
-    uv run cli.py "LOSER" --first -o loser.txt
-    uv run cli.py --url https://lyricbot.tistory.com/117
-    uv run cli.py --id 454 --part pron
-
-필요 패키지: uv add requests beautifulsoup4
 ```
+유튜브 링크 ─ yt_download.py ─▶ downloads/<제목 [id]>.mp4
+                                  │ separate_vocals.py (Demucs 로 보컬 분리)
+                                  ▼
+                  separated/htdemucs/<제목 [id]>/vocals.wav, no_vocals.wav
+                                  │
+노래 제목 ─ lyricbot.py (가사) ────┤ align_lyrics.py (Qwen3-ASR + Qwen3-ForcedAligner)
+                                  ▼
+                  subtitles/<제목 [id]>.srt, <제목 [id]>.align.json
+```
+
+## 설치
+
+```
+uv sync
+```
+
+- Python 3.13
+- `align_lyrics.py`를 처음 실행하면 Hugging Face 모델 두 개를 내려받는다 (각 약 1.8GB, `~/.cache/huggingface`).
+  - `Qwen/Qwen3-ASR-0.6B`: 받아쓰기
+  - `Qwen/Qwen3-ForcedAligner-0.6B`: 글자별 시간 정렬
+
+## 사용법
+
+### 1. 가사만 보기 (`cli.py`)
+
+```
+uv run cli.py "LOSER"                    # 일본어 원문만 (기본)
+uv run cli.py "MASCARA" --part ko        # 번역만
+uv run cli.py "MASCARA" --part all       # 원문/발음/번역 전부
+uv run cli.py "LOSER" --first -o loser.txt
+uv run cli.py --url https://lyricbot.tistory.com/117
+uv run cli.py --id 454 --part pron
+```
+
+### 2. 영상 내려받기 (`yt_download.py`)
+
+```
+uv run yt_download.py "https://youtu.be/영상ID"
+uv run yt_download.py "링크1" "링크2" -o videos
+uv run yt_download.py "링크" --audio          # 소리만
+```
+
+### 3. 보컬 분리 (`separate_vocals.py`)
+
+```
+uv run separate_vocals.py                       # downloads 폴더의 모든 파일
+uv run separate_vocals.py "downloads/영상.mp4" --mp3
+```
+
+결과: `separated/htdemucs/<파일 이름>/vocals.wav` (보컬), `no_vocals.wav` (반주)
+
+### 4. 자막 만들기 (`align_lyrics.py`)
+
+```
+uv run align_lyrics.py "Stardom" --first                  # lyricbot 에서 가사를 받아 정렬
+uv run align_lyrics.py --id 332 --show jp,pron,ko         # 자막에 원문/발음/번역 모두
+uv run align_lyrics.py --text lyrics.txt --audio separated/htdemucs/곡/vocals.wav
+uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
+```
+
+- `--audio`를 생략하면 `separated/htdemucs`에 곡이 하나일 때 그 `vocals.wav`를 쓴다.
+- `--show` 기본값은 `jp,ko`.
+- 결과
+  - `subtitles/<곡>.srt`: 자막
+  - `subtitles/<곡>.align.json`: 구간별 받아쓰기(`asr`)와 줄별 시간(`lines`).
+    줄마다 `by`에 시간을 정한 단계가 들어 있다: `asr`(받아쓰기), `fill`(구간 재정렬), `null`(실패).
+- CPU 기준 226초 곡에 약 3분 걸린다.
+
+## 자막 정렬 방식
+
+곡 전체 오디오와 가사 전체를 정렬 모델에 한 번에 넣지 않는다. 정렬 모델은 입력이 180초까지이고,
+오디오에 없는 가사나 가사에 없는 노래(코러스·애드리브)가 섞이면 시간이 한 점으로 뭉쳐 버린다.
+그래서 `align_lyrics.py`는 다음 순서로 정렬한다.
+
+1. **받아쓰기**: 보컬을 조용한 지점에서 30초 안팎으로 잘라 Qwen3-ASR로 받아쓰고,
+   받아쓴 텍스트를 같은 구간에 정렬해 글자마다 시간을 붙인다.
+   정렬이 한 시각으로 뭉친 구간은 반으로 나눠 다시 받아쓴다.
+2. **가사 맞추기**: 받아쓴 글자와 블로그 가사를 글자 단위로 맞춘다(`difflib`).
+   글자의 60% 이상이 맞은 줄 가운데 시간 순서가 맞는 줄을 앵커로 삼는다.
+3. **빈 줄 채우기**: 앵커 사이에 남은 줄은 앞뒤 앵커 사이의 오디오만 잘라 원문 가사로 다시 정렬한다.
+   그래도 실패하면 받아쓰기에서 일부만 맞은 위치 주변으로 구간을 좁혀 한 번 더 한다.
+
+받아쓰기에 가사를 힌트(context)로 주지 않는다. 힌트를 주면 ASR이 실제 노래 대신 가사를 그대로 옮겨 적는다.
+
+조정값은 `align_lyrics.py` 위쪽 상수에 있다: `CHUNK_SEC`(받아쓰기 구간 길이), `MIN_CHUNK_SEC`, `ANCHOR_RATIO`, `CLUSTER_GAP`, `TAIL`, `MIN_DUR`.
+
+### qwen_asr 0.0.6 CPU 버그 패치
+
+`qwen_asr`의 오디오 인코더는 오디오를 8초 창으로 나눠 창 안에서만 attention 하도록 만들어졌다.
+그런데 창 경계는 `flash_attention_2`에서만 쓰이고, CPU(sdpa/eager)에는 마스크가 전달되지 않는다.
+그래서 60초 정도만 넘어도 정렬 결과가 전부 0초로 뭉친다.
+`align_lyrics.py`의 `patch_audio_attention()`이 실행 중에 이 마스크를 넣어 준다.
+설치된 패키지는 수정하지 않는다.
+
+### 알려진 한계
+
+- 랩처럼 빠른 구간이나 영어 구간은 정렬 모델이 글자들을 한 시각에 몰아 버리기도 한다.
+  이런 줄은 자막이 0.1초만 떠서 거의 보이지 않는다. 실행 끝에 `표시 0.10s 이상함` 경고로 나온다.
+- 받아쓰기도 가사와도 맞지 않는 줄은 `시간을 정하지 못함` 경고와 함께 자막에서 빠진다.
