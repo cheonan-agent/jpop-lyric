@@ -54,6 +54,7 @@ def main():
             f.write(text)
         print(f"저장: {args.output}", file=sys.stderr)
     else:
+        print("가사 출력 : ")
         sys.stdout.write(text)
 
 

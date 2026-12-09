@@ -6,10 +6,15 @@ readme = "README.md"
 authors = [
     { name = "cheonan-agent", email = "357224008+cheonan-agent@users.noreply.github.com" }
 ]
-requires-python = ">=3.15"
+requires-python = "==3.13.*"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "demucs",
+    "imageio-ffmpeg>=0.8.2",
+    "numpy>=2.5.5",
+    "qwen-asr==0.0.6",
     "requests>=2.34.2",
+    "yt-dlp[default,deno]>=2026.12.6",
 ]
 
 [project.scripts]
@@ -18,3 +23,10 @@ jpop-lyric = "jpop_lyric:main"
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv]
+# torch 가 지원을 끊은 Intel macOS 는 의존성 해석에서 제외
+environments = ["sys_platform != 'darwin' or platform_machine != 'x86_64'"]
+
+[tool.uv.sources]
+demucs = { git = "https://github.com/adefossez/demucs.git", rev = "829d21890023800713e5dd231c67e43ecc06069b" }

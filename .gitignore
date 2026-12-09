@@ -3,3 +3,12 @@ __pycache__/
 
 # venv
 .venv
+
+# 내려받은 영상
+downloads/
+
+# 분리한 음원
+separated/
+
+# 자막 결과
+subtitles/
