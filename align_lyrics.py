@@ -7,6 +7,10 @@ Qwen3-ASR 와 Qwen3-ForcedAligner 로 보컬 음원에 가사를 정렬해 SRT �
     uv run align_lyrics.py --id 332 --show jp,pron
     uv run align_lyrics.py --text lyrics.txt --audio separated/htdemucs/곡/vocals.wav
     uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
+    uv run align_lyrics.py "Stardom" --first --youtube "https://youtu.be/k7rHDHJG1jA"
+
+--youtube 를 주면 영상 내려받기(yt_download.py) → 보컬 분리(separate_vocals.py) → 정렬을 한 번에 한다.
+파일 이름에 붙는 [영상ID] 로 확인해서, 이미 내려받았거나 분리해 둔 단계는 건너뛴다.
 
 처리 순서:
     1. 보컬을 30초 안팎으로 잘라 Qwen3-ASR 로 받아쓰고, 받아쓴 글자에 정렬 시간을 붙인다.
@@ -21,6 +25,7 @@ Qwen3-ASR 와 Qwen3-ForcedAligner 로 보컬 음원에 가사를 정렬해 SRT �
 import argparse
 import difflib
 import json
+import re
 import sys
 import time
 import unicodedata
@@ -41,6 +46,9 @@ CLUSTER_GAP = 3.0   # 한 줄 안에서 맞은 글자 사이가 이만큼(초) �
 SHOW_IDX = {"jp": 0, "pron": 1, "ko": 2}
 TAIL = 0.3          # 줄이 끝난 뒤 자막을 더 보여 줄 시간(초)
 MIN_DUR = 0.8       # 자막 최소 표시 시간(초)
+DOWNLOADS = Path("downloads")     # yt_download.py 기본 저장 폴더
+SEPARATED = Path("separated")     # separate_vocals.py 기본 저장 폴더 (그 아래 htdemucs/<파일 이름>/)
+YT_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([\w-]{11})")
 
 
 def keep(ch):
@@ -85,10 +93,63 @@ def load_lines(args):
 def find_audio(path):
     if path:
         return path
-    found = sorted(Path("separated/htdemucs").glob("*/vocals.wav"))
+    found = sorted((SEPARATED / "htdemucs").glob("*/vocals.wav"))
     if len(found) != 1:
-        sys.exit("--audio 로 vocals.wav 를 지정하세요. (separated/htdemucs 에 곡이 하나가 아님)")
+        sys.exit("--audio 나 --youtube 로 음원을 지정하세요. (separated/htdemucs 에 곡이 하나가 아님)")
     return found[0]
+
+
+def youtube_id(url):
+    if m := YT_ID.search(url):
+        return m.group(1)
+    from yt_dlp import YoutubeDL  # 모르는 형식의 링크는 yt-dlp 에 물어본다
+
+    with YoutubeDL({"quiet": True, "noplaylist": True}) as ydl:
+        return ydl.extract_info(url, download=False)["id"]
+
+
+def download(url):
+    from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadError
+
+    from yt_download import build_options
+
+    try:
+        with YoutubeDL(build_options(str(DOWNLOADS), False)) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except DownloadError:
+        sys.exit(1)  # 오류 내용은 yt-dlp 가 이미 출력함
+    return Path(info["requested_downloads"][0]["filepath"])
+
+
+def from_youtube(url):
+    """유튜브 링크 → 보컬 wav. 이미 내려받았거나 분리해 둔 단계는 건너뛴다.
+
+    yt_download.py 는 '제목 [영상ID].확장자' 로 저장하고 separate_vocals.py 는 그 이름으로 폴더를 만들므로,
+    이름이 [영상ID] 로 끝나는 파일/폴더가 있으면 그 단계는 끝난 것으로 본다.
+    ('제목 [ID].f137.mp4' 같은 합치기 전 조각이나 '.part' 는 이름이 [ID] 로 끝나지 않아 제외된다)
+    """
+    from separate_vocals import MEDIA_EXTS, separate
+
+    tag = f"[{youtube_id(url)}]"
+    vocals = [p for p in sorted((SEPARATED / "htdemucs").glob("*/vocals.wav")) if p.parent.name.endswith(tag)]
+    if vocals:
+        print(f"이미 분리됨: {vocals[0]}", file=sys.stderr)
+        return vocals[0]
+
+    have = [p for p in sorted(DOWNLOADS.glob("*")) if p.stem.endswith(tag) and p.suffix.lower() in MEDIA_EXTS]
+    if have:
+        src = have[0]
+        print(f"이미 내려받음: {src}", file=sys.stderr)
+    else:
+        src = download(url)
+
+    print(f"보컬 분리 중 (Demucs): {src}", file=sys.stderr)
+    separate(src, SEPARATED)
+    out = SEPARATED / "htdemucs" / src.stem / "vocals.wav"
+    if not out.is_file():
+        sys.exit(f"보컬 분리 결과가 없습니다: {out}")
+    return out
 
 
 # ---------------------------------------------------------------- 모델
@@ -326,7 +387,10 @@ def main():
     ap.add_argument("--id", type=int, help="lyricbot 글 번호")
     ap.add_argument("--first", action="store_true", help="후보가 여럿이면 1순위 자동 선택")
     ap.add_argument("--text", type=Path, help="가사 텍스트 파일 (한 줄 = 자막 한 줄)")
-    ap.add_argument("--audio", type=Path, help="정렬할 음원 (기본: separated/htdemucs/*/vocals.wav)")
+    sources = ap.add_mutually_exclusive_group()
+    sources.add_argument("--audio", type=Path, help="정렬할 음원 (기본: separated/htdemucs/*/vocals.wav)")
+    sources.add_argument("--youtube", metavar="URL",
+                         help="유튜브 링크: 내려받기와 보컬 분리를 먼저 한다 (이미 한 단계는 건너뜀)")
     shows = ap.add_mutually_exclusive_group()
     shows.add_argument("--show", default="jp,ko", help="자막에 넣을 줄: jp,pron,ko 중 쉼표로 (기본 jp,ko)")
     shows.add_argument("--all", action="store_true", help="자막에 원문/발음/번역 모두 (--show jp,pron,ko 와 같음)")
@@ -339,7 +403,7 @@ def main():
         sys.exit(f"--show 값이 잘못됨: {bad}")
 
     title, rows = load_lines(args)
-    audio_path = find_audio(args.audio)
+    audio_path = from_youtube(args.youtube) if args.youtube else find_audio(args.audio)
     from qwen_asr.inference.utils import normalize_audio_input
 
     audio, sr = sf.read(audio_path, dtype="float32", always_2d=True)

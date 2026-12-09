@@ -13,6 +13,8 @@ J-POP 가사를 [lyricbot.tistory.com](https://lyricbot.tistory.com)에서 가�
                   subtitles/<제목 [id]>.srt, <제목 [id]>.align.json
 ```
 
+`align_lyrics.py --youtube <링크>`로 위 과정을 한 번에 실행할 수 있다. 이미 끝난 단계는 건너뛴다.
+
 ## 설치
 
 ```
@@ -25,6 +27,20 @@ uv sync
   - `Qwen/Qwen3-ForcedAligner-0.6B`: 글자별 시간 정렬
 
 ## 사용법
+
+### 한 번에: 유튜브 링크 → 자막
+
+```
+uv run align_lyrics.py "Stardom" --first --youtube "https://youtu.be/k7rHDHJG1jA"
+```
+
+`--youtube`를 주면 아래 2~4단계(내려받기 → 보컬 분리 → 자막)를 차례로 실행한다.
+이미 한 단계는 다시 하지 않는다. 파일 이름 끝의 `[영상ID]`로 판단한다.
+
+- `separated/htdemucs/…[영상ID]/vocals.wav`가 있으면 내려받기와 분리를 모두 건너뛴다.
+  이 경우 네트워크도 쓰지 않는다.
+- `downloads/…[영상ID].mp4` 같은 영상만 있으면 내려받기는 건너뛰고 분리만 한다.
+- 둘 다 없으면 내려받기부터 한다.
 
 ### 1. 가사만 보기 (`cli.py`)
 
@@ -64,7 +80,8 @@ uv run align_lyrics.py --text lyrics.txt --audio separated/htdemucs/곡/vocals.w
 uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
 ```
 
-- `--audio`를 생략하면 `separated/htdemucs`에 곡이 하나일 때 그 `vocals.wav`를 쓴다.
+- 음원은 `--audio`(파일 경로)나 `--youtube`(링크) 중 하나로 정한다.
+  둘 다 생략하면 `separated/htdemucs`에 곡이 하나일 때 그 `vocals.wav`를 쓴다.
 - 자막에 넣을 줄은 `--show`로 고른다(`jp`=일본어 원문, `pron`=한글 발음, `ko`=한국어 번역, 기본 `jp,ko`).
   `--all`은 `--show jp,pron,ko`와 같다. 한 자막 안에 아래처럼 세 줄로 나온다.
 
