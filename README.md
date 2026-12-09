@@ -1,6 +1,130 @@
 # JPOP-Lyric
 
-J-POP 가사를 [lyricbot.tistory.com](https://lyricbot.tistory.com)에서 가져와, 유튜브 영상의 보컬에 맞춘 SRT 자막(일본어 원문 / 한글 발음 / 한국어 번역)을 만든다.
+노래 제목과 유튜브 주소만 넣으면, 영상 속 노래에 맞춰 뜨는 J-POP 가사 자막(SRT)을 만든다.
+가사는 [lyricbot.tistory.com](https://lyricbot.tistory.com)에서 가져오고,
+자막에 일본어 원문 / 한글 발음 / 한국어 번역 중 원하는 줄을 넣을 수 있다.
+
+```
+1
+00:00:09,040 --> 00:00:13,200
+夢で誤魔化した笑顔の裏で
+유메데 고마카시타 에가오노 우라데
+꿈으로 숨겨둔 웃음의 뒷면에서
+```
+
+## 빠른 시작
+
+### 1. 준비
+
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)만 설치하면 된다. Python 3.13은 uv가 알아서 받는다.
+- ffmpeg는 따로 설치하지 않아도 된다(`imageio-ffmpeg`에 들어 있는 것을 쓴다).
+- GPU가 없어도 된다. CPU로 돌아간다.
+- 디스크 여유 공간 6GB 정도: 패키지(PyTorch 등) 약 1.6GB, 모델 약 3.6GB.
+
+### 2. 설치
+
+```
+git clone https://github.com/cheonan-agent/jpop-lyric.git
+cd jpop-lyric
+uv sync
+```
+
+명령은 모두 이 `jpop-lyric` 폴더에서 실행한다.
+
+### 3. 자막 만들기
+
+```
+uv run align_lyrics.py "Stardom" --first
+```
+
+처음 만드는 곡이면 유튜브 주소를 물어본다. 노래 영상 주소를 붙여 넣고 Enter를 누른다.
+
+```
+가사: King Gnu - Stardom (https://lyricbot.tistory.com/332)
+'King Gnu - Stardom' 에 쓸 음원이 없습니다. 유튜브 주소를 넣으면 내려받아 보컬을 분리한 뒤 진행합니다.
+유튜브 주소: https://youtu.be/k7rHDHJG1jA
+```
+
+나머지는 알아서 진행된다: 영상 내려받기 → 보컬 분리 → 가사 정렬 → 자막 저장.
+
+- `--first`: 검색 결과 중 1순위를 바로 고른다. 빼면 후보 목록이 나오고 번호를 고른다.
+- 처음 실행할 때는 정렬 모델 두 개(각 약 1.8GB, `~/.cache/huggingface`)를 내려받느라 오래 걸린다.
+  - `Qwen/Qwen3-ASR-0.6B`: 받아쓰기
+  - `Qwen/Qwen3-ForcedAligner-0.6B`: 글자별 시간 정렬
+- 정렬은 CPU 기준 226초 곡에 약 3분 걸린다. 처음 만드는 곡은 내려받기와 보컬 분리 시간이 더 든다.
+
+### 4. 결과 보기
+
+```
+subtitles/King Gnu - Stardom/King Gnu - Stardom [k7rHDHJG1jA].srt   ← 자막
+downloads/King Gnu - Stardom [k7rHDHJG1jA].mp4                       ← 영상
+```
+
+자막 파일을 영상과 같은 폴더(`downloads/`)에 복사하면 파일 이름이 같아서,
+VLC·팟플레이어 같은 플레이어가 영상을 열 때 자막도 같이 불러온다.
+재생 중인 플레이어 창에 `.srt` 파일을 끌어다 놓아도 된다.
+
+같은 곡을 다시 만들 때는 주소를 묻지 않고 전에 받은 음원을 쓴다.
+
+## 상황별 사용법
+
+모두 `uv run align_lyrics.py "Stardom" --first` 뒤에 붙인다.
+
+| 하고 싶은 것 | 붙일 옵션 |
+|---|---|
+| 원문·발음·번역 세 줄 모두 | `--all` |
+| 원하는 줄만 (`jp`=원문, `pron`=발음, `ko`=번역, 기본 `jp,ko`) | `--show jp,pron` |
+| 유튜브 주소를 미리 줘서 묻지 않게 | `--youtube "https://youtu.be/영상ID"` |
+| 다른 영상으로 다시 만들기 | `--youtube "새 주소"` |
+| 갖고 있는 보컬 음원 쓰기 | `--audio separated/htdemucs/곡/vocals.wav` |
+| 앞 30초만 빨리 시험 | `--clip 0 30` |
+
+가사를 제목 대신 다른 방법으로 줄 수도 있다.
+
+```
+uv run align_lyrics.py --id 332                                  # lyricbot 글 번호
+uv run align_lyrics.py --url https://lyricbot.tistory.com/332    # lyricbot 글 주소
+uv run align_lyrics.py --text lyrics.txt                         # 직접 쓴 가사 (한 줄 = 자막 한 줄)
+```
+
+### 음원을 정하는 순서
+
+1. `--audio`나 `--youtube`로 준 것
+2. `subtitles/<노래 제목>/`의 `.align.json`에 적힌, 전에 이 곡에 쓴 음원
+3. 둘 다 없으면 처음 만드는 곡으로 보고 유튜브 주소를 물어본다.
+
+유튜브 주소로 진행할 때 이미 한 단계는 다시 하지 않는다. 파일 이름 끝의 `[영상ID]`로 판단한다.
+
+- `separated/htdemucs/…[영상ID]/vocals.wav`가 있으면 내려받기와 분리를 모두 건너뛴다(네트워크도 쓰지 않는다).
+- `downloads/…[영상ID].mp4` 같은 영상만 있으면 내려받기는 건너뛰고 분리만 한다.
+- 둘 다 없으면 내려받기부터 한다.
+
+### 만들어지는 폴더
+
+모두 git에 올리지 않는다(`.gitignore`).
+
+| 폴더 | 내용 |
+|---|---|
+| `downloads/` | 내려받은 영상 `<영상 제목 [영상ID]>.mp4` |
+| `separated/htdemucs/<영상 제목 [영상ID]>/` | `vocals.wav`(보컬), `no_vocals.wav`(반주) |
+| `subtitles/<노래 제목>/` | `<음원 이름>.srt`(자막), `<음원 이름>.align.json`(정렬 기록) |
+
+`<노래 제목>`은 lyricbot 글 제목(`--text`면 파일 이름)이다.
+`.align.json`에는 쓴 음원(`audio`), 구간별 받아쓰기(`asr`), 줄별 시간(`lines`)이 들어 있다.
+줄마다 `by`에 시간을 정한 단계가 있다: `asr`(받아쓰기), `fill`(구간 재정렬), `null`(실패).
+
+## 문제가 생기면
+
+- **`검색 결과가 없습니다`**: 가수명이나 일본어 제목으로 검색한다. 블로그에서 글을 찾았으면 `--id 글번호`로 준다.
+- **엉뚱한 곡의 가사가 골라짐**: `--first`를 빼고 목록에서 고르거나 `--id`로 준다.
+  어떤 가사를 썼는지는 맨 처음 `가사: …` 줄과 결과 폴더 이름으로 알 수 있다.
+- **`유튜브 주소가 없어 멈춥니다`**: 주소를 묻는 곳에서 Enter만 눌렀다. 다시 실행해 주소를 넣거나 `--youtube`로 준다.
+- **다른 영상으로 만들어 버림**: `--youtube "맞는 주소"`로 다시 실행한다. 이후에는 마지막에 쓴 음원을 쓴다.
+- **`표시 0.10s 이상함`, `시간을 정하지 못함` 경고**: 랩·영어처럼 정렬하기 어려운 줄이다. [알려진 한계](#알려진-한계) 참고.
+
+## 단계별로 따로 실행하기
+
+`align_lyrics.py`가 아래 단계를 알아서 부르므로 보통은 따로 쓸 일이 없다.
 
 ```
 유튜브 링크 ─ yt_download.py ─▶ downloads/<제목 [id]>.mp4
@@ -10,39 +134,10 @@ J-POP 가사를 [lyricbot.tistory.com](https://lyricbot.tistory.com)에서 가�
                                   │
 노래 제목 ─ lyricbot.py (가사) ────┤ align_lyrics.py (Qwen3-ASR + Qwen3-ForcedAligner)
                                   ▼
-                  subtitles/<제목 [id]>.srt, <제목 [id]>.align.json
+                  subtitles/<노래 제목>/<제목 [id]>.srt, <제목 [id]>.align.json
 ```
 
-`align_lyrics.py --youtube <링크>`로 위 과정을 한 번에 실행할 수 있다. 이미 끝난 단계는 건너뛴다.
-
-## 설치
-
-```
-uv sync
-```
-
-- Python 3.13
-- `align_lyrics.py`를 처음 실행하면 Hugging Face 모델 두 개를 내려받는다 (각 약 1.8GB, `~/.cache/huggingface`).
-  - `Qwen/Qwen3-ASR-0.6B`: 받아쓰기
-  - `Qwen/Qwen3-ForcedAligner-0.6B`: 글자별 시간 정렬
-
-## 사용법
-
-### 한 번에: 유튜브 링크 → 자막
-
-```
-uv run align_lyrics.py "Stardom" --first --youtube "https://youtu.be/k7rHDHJG1jA"
-```
-
-`--youtube`를 주면 아래 2~4단계(내려받기 → 보컬 분리 → 자막)를 차례로 실행한다.
-이미 한 단계는 다시 하지 않는다. 파일 이름 끝의 `[영상ID]`로 판단한다.
-
-- `separated/htdemucs/…[영상ID]/vocals.wav`가 있으면 내려받기와 분리를 모두 건너뛴다.
-  이 경우 네트워크도 쓰지 않는다.
-- `downloads/…[영상ID].mp4` 같은 영상만 있으면 내려받기는 건너뛰고 분리만 한다.
-- 둘 다 없으면 내려받기부터 한다.
-
-### 1. 가사만 보기 (`cli.py`)
+### 가사만 보기 (`cli.py`)
 
 ```
 uv run cli.py "LOSER"                    # 일본어 원문만 (기본)
@@ -53,7 +148,7 @@ uv run cli.py --url https://lyricbot.tistory.com/117
 uv run cli.py --id 454 --part pron
 ```
 
-### 2. 영상 내려받기 (`yt_download.py`)
+### 영상 내려받기 (`yt_download.py`)
 
 ```
 uv run yt_download.py "https://youtu.be/영상ID"
@@ -61,7 +156,7 @@ uv run yt_download.py "링크1" "링크2" -o videos
 uv run yt_download.py "링크" --audio          # 소리만
 ```
 
-### 3. 보컬 분리 (`separate_vocals.py`)
+### 보컬 분리 (`separate_vocals.py`)
 
 ```
 uv run separate_vocals.py                       # downloads 폴더의 모든 파일
@@ -69,34 +164,6 @@ uv run separate_vocals.py "downloads/영상.mp4" --mp3
 ```
 
 결과: `separated/htdemucs/<파일 이름>/vocals.wav` (보컬), `no_vocals.wav` (반주)
-
-### 4. 자막 만들기 (`align_lyrics.py`)
-
-```
-uv run align_lyrics.py "Stardom" --first                  # lyricbot 에서 가사를 받아 정렬
-uv run align_lyrics.py "Stardom" --first --all            # 자막에 원문/발음/번역 모두
-uv run align_lyrics.py --id 332 --show jp,pron            # 원하는 줄만 골라서
-uv run align_lyrics.py --text lyrics.txt --audio separated/htdemucs/곡/vocals.wav
-uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
-```
-
-- 음원은 `--audio`(파일 경로)나 `--youtube`(링크) 중 하나로 정한다.
-  둘 다 생략하면 `separated/htdemucs`에 곡이 하나일 때 그 `vocals.wav`를 쓴다.
-- 자막에 넣을 줄은 `--show`로 고른다(`jp`=일본어 원문, `pron`=한글 발음, `ko`=한국어 번역, 기본 `jp,ko`).
-  `--all`은 `--show jp,pron,ko`와 같다. 한 자막 안에 아래처럼 세 줄로 나온다.
-
-  ```
-  1
-  00:00:09,040 --> 00:00:13,200
-  夢で誤魔化した笑顔の裏で
-  유메데 고마카시타 에가오노 우라데
-  꿈으로 숨겨둔 웃음의 뒷면에서
-  ```
-- 결과
-  - `subtitles/<곡>.srt`: 자막
-  - `subtitles/<곡>.align.json`: 구간별 받아쓰기(`asr`)와 줄별 시간(`lines`).
-    줄마다 `by`에 시간을 정한 단계가 들어 있다: `asr`(받아쓰기), `fill`(구간 재정렬), `null`(실패).
-- CPU 기준 226초 곡에 약 3분 걸린다.
 
 ## 자막 정렬 방식
 

@@ -9,7 +9,12 @@ Qwen3-ASR 와 Qwen3-ForcedAligner 로 보컬 음원에 가사를 정렬해 SRT �
     uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
     uv run align_lyrics.py "Stardom" --first --youtube "https://youtu.be/k7rHDHJG1jA"
 
---youtube 를 주면 영상 내려받기(yt_download.py) → 보컬 분리(separate_vocals.py) → 정렬을 한 번에 한다.
+결과는 subtitles/<노래 제목>/ 폴더에 저장한다. 노래 제목은 lyricbot 글 제목(--text 면 파일 이름)이다.
+음원은 다음 순서로 정한다.
+    1. --audio 나 --youtube 로 준 것
+    2. 그 폴더의 .align.json 에 적힌, 전에 이 곡에 쓴 음원
+    3. 둘 다 없으면 처음 만드는 곡으로 보고 유튜브 주소를 물어본다.
+유튜브 주소를 받으면 영상 내려받기(yt_download.py) → 보컬 분리(separate_vocals.py) → 정렬을 한 번에 한다.
 파일 이름에 붙는 [영상ID] 로 확인해서, 이미 내려받았거나 분리해 둔 단계는 건너뛴다.
 
 처리 순서:
@@ -19,8 +24,7 @@ Qwen3-ASR 와 Qwen3-ForcedAligner 로 보컬 음원에 가사를 정렬해 SRT �
     2. 받아쓴 글자와 가사를 글자 단위로 맞춰, 잘 맞은 줄(앵커)의 시간을 정한다.
     3. 앵커 사이에 남은 줄은 그 사이 오디오만 잘라 원문 가사로 다시 정렬해 채운다.
 
-오디오를 생략하면 separated/htdemucs 에 곡이 하나일 때 그 vocals.wav 를 쓴다.
-결과: subtitles/<곡>.srt, subtitles/<곡>.align.json (받아쓰기와 줄별 시간)
+결과: subtitles/<노래 제목>/<음원 이름>.srt, .align.json (받아쓰기와 줄별 시간)
 """
 import argparse
 import difflib
@@ -90,13 +94,36 @@ def load_lines(args):
     return title, [tuple(u) for st in stanzas for u in st]
 
 
-def find_audio(path):
-    if path:
-        return path
-    found = sorted((SEPARATED / "htdemucs").glob("*/vocals.wav"))
-    if len(found) != 1:
-        sys.exit("--audio 나 --youtube 로 음원을 지정하세요. (separated/htdemucs 에 곡이 하나가 아님)")
-    return found[0]
+def safe_name(s):
+    """폴더 이름으로 쓸 수 없는 글자(Windows 기준)를 '_' 로 바꾼다."""
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", s).strip().rstrip(". ")
+    return s or "untitled"
+
+
+def previous_audio(song_dir):
+    """전에 이 곡 자막을 만들 때 쓴 음원. 폴더가 없거나 음원이 지워졌으면 None."""
+    logs = sorted(song_dir.glob("*.align.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for log in logs:
+        audio = Path(json.loads(log.read_text(encoding="utf-8"))["audio"])
+        if audio.is_file():
+            print(f"전에 쓴 음원: {audio}", file=sys.stderr)
+            return audio
+    if logs:
+        print(f"{song_dir} 에 기록된 음원이 지워졌습니다.", file=sys.stderr)
+    return None
+
+
+def ask_youtube(title):
+    """이 곡에 쓸 음원이 없을 때 유튜브 주소를 물어본다."""
+    print(f"'{title}' 에 쓸 음원이 없습니다. 유튜브 주소를 넣으면 내려받아 보컬을 분리한 뒤 진행합니다.",
+          file=sys.stderr)
+    try:
+        url = input("유튜브 주소: ").strip()
+    except EOFError:
+        url = ""
+    if not url:
+        sys.exit("유튜브 주소가 없어 멈춥니다. (--youtube 나 --audio 로 줄 수도 있습니다)")
+    return url
 
 
 def youtube_id(url):
@@ -388,7 +415,8 @@ def main():
     ap.add_argument("--first", action="store_true", help="후보가 여럿이면 1순위 자동 선택")
     ap.add_argument("--text", type=Path, help="가사 텍스트 파일 (한 줄 = 자막 한 줄)")
     sources = ap.add_mutually_exclusive_group()
-    sources.add_argument("--audio", type=Path, help="정렬할 음원 (기본: separated/htdemucs/*/vocals.wav)")
+    sources.add_argument("--audio", type=Path,
+                         help="정렬할 음원 (기본: 전에 이 곡에 쓴 음원, 없으면 유튜브 주소를 물어봄)")
     sources.add_argument("--youtube", metavar="URL",
                          help="유튜브 링크: 내려받기와 보컬 분리를 먼저 한다 (이미 한 단계는 건너뜀)")
     shows = ap.add_mutually_exclusive_group()
@@ -403,7 +431,13 @@ def main():
         sys.exit(f"--show 값이 잘못됨: {bad}")
 
     title, rows = load_lines(args)
-    audio_path = from_youtube(args.youtube) if args.youtube else find_audio(args.audio)
+    song_dir = args.output_dir / safe_name(title)
+    if args.youtube:
+        audio_path = from_youtube(args.youtube)
+    elif args.audio:
+        audio_path = args.audio
+    else:
+        audio_path = previous_audio(song_dir) or from_youtube(ask_youtube(title))
     from qwen_asr.inference.utils import normalize_audio_input
 
     audio, sr = sf.read(audio_path, dtype="float32", always_2d=True)
@@ -432,15 +466,15 @@ def main():
     warn(rows, times)
 
     stem = audio_path.parent.name if audio_path.name == "vocals.wav" else audio_path.stem
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    srt = args.output_dir / f"{stem}.srt"
+    song_dir.mkdir(parents=True, exist_ok=True)
+    srt = song_dir / f"{stem}.srt"
     n = write_srt(srt, rows, times, show, offset)
     for c in log:
         c["start"] = round(c["start"] + offset, 2)
     lines = [{"text": t, "start": r and round(r[0] + offset, 3), "end": r and round(r[1] + offset, 3),
               "by": "asr" if a else "fill" if r else None}
              for t, r, a in zip(texts, raw, anchors)]
-    (args.output_dir / f"{stem}.align.json").write_text(
+    (song_dir / f"{stem}.align.json").write_text(
         json.dumps({"title": title, "audio": str(audio_path), "offset": offset, "asr": log, "lines": lines},
                    ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"저장: {srt} ({n}개)", file=sys.stderr)
