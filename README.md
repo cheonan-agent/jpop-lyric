@@ -58,13 +58,23 @@ uv run separate_vocals.py "downloads/영상.mp4" --mp3
 
 ```
 uv run align_lyrics.py "Stardom" --first                  # lyricbot 에서 가사를 받아 정렬
-uv run align_lyrics.py --id 332 --show jp,pron,ko         # 자막에 원문/발음/번역 모두
+uv run align_lyrics.py "Stardom" --first --all            # 자막에 원문/발음/번역 모두
+uv run align_lyrics.py --id 332 --show jp,pron            # 원하는 줄만 골라서
 uv run align_lyrics.py --text lyrics.txt --audio separated/htdemucs/곡/vocals.wav
 uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
 ```
 
 - `--audio`를 생략하면 `separated/htdemucs`에 곡이 하나일 때 그 `vocals.wav`를 쓴다.
-- `--show` 기본값은 `jp,ko`.
+- 자막에 넣을 줄은 `--show`로 고른다(`jp`=일본어 원문, `pron`=한글 발음, `ko`=한국어 번역, 기본 `jp,ko`).
+  `--all`은 `--show jp,pron,ko`와 같다. 한 자막 안에 아래처럼 세 줄로 나온다.
+
+  ```
+  1
+  00:00:09,040 --> 00:00:13,200
+  夢で誤魔化した笑顔の裏で
+  유메데 고마카시타 에가오노 우라데
+  꿈으로 숨겨둔 웃음의 뒷면에서
+  ```
 - 결과
   - `subtitles/<곡>.srt`: 자막
   - `subtitles/<곡>.align.json`: 구간별 받아쓰기(`asr`)와 줄별 시간(`lines`).

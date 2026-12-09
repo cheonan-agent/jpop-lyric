@@ -3,7 +3,8 @@ Qwen3-ASR 와 Qwen3-ForcedAligner 로 보컬 음원에 가사를 정렬해 SRT �
 
 사용 예:
     uv run align_lyrics.py "Stardom" --first                  # lyricbot 에서 가사를 받아 정렬
-    uv run align_lyrics.py --id 332 --show jp,pron,ko
+    uv run align_lyrics.py "Stardom" --first --all            # 원문/발음/번역을 모두 자막에
+    uv run align_lyrics.py --id 332 --show jp,pron
     uv run align_lyrics.py --text lyrics.txt --audio separated/htdemucs/곡/vocals.wav
     uv run align_lyrics.py "Stardom" --first --clip 0 30      # 앞 30초만 시험
 
@@ -326,12 +327,14 @@ def main():
     ap.add_argument("--first", action="store_true", help="후보가 여럿이면 1순위 자동 선택")
     ap.add_argument("--text", type=Path, help="가사 텍스트 파일 (한 줄 = 자막 한 줄)")
     ap.add_argument("--audio", type=Path, help="정렬할 음원 (기본: separated/htdemucs/*/vocals.wav)")
-    ap.add_argument("--show", default="jp,ko", help="자막에 넣을 줄: jp,pron,ko 중 쉼표로 (기본 jp,ko)")
+    shows = ap.add_mutually_exclusive_group()
+    shows.add_argument("--show", default="jp,ko", help="자막에 넣을 줄: jp,pron,ko 중 쉼표로 (기본 jp,ko)")
+    shows.add_argument("--all", action="store_true", help="자막에 원문/발음/번역 모두 (--show jp,pron,ko 와 같음)")
     ap.add_argument("--clip", nargs=2, type=float, metavar=("START", "END"), help="이 구간(초)만 정렬 (시험용)")
     ap.add_argument("-o", "--output-dir", type=Path, default=Path("subtitles"))
     args = ap.parse_args()
 
-    show = [k.strip() for k in args.show.split(",")]
+    show = list(SHOW_IDX) if args.all else [k.strip() for k in args.show.split(",")]
     if bad := [k for k in show if k not in SHOW_IDX]:
         sys.exit(f"--show 값이 잘못됨: {bad}")
 
